@@ -8,7 +8,7 @@ import urllib.request
 from pathlib import Path
 
 NEWS_FEED = "https://www.velonews.com/feed/"
-MODEL = "claude-haiku-4-5-20251001"
+MODEL = "claude-haiku-5-5"
 DATA_DIR = Path("data")
 
 # Article categories that are almost never useful race-tactics/narrative
@@ -136,12 +136,20 @@ def enrich_with_bodies(articles, count=2):
     return articles
 
 
-def call_claude(prompt, api_key, max_tokens=220):
+def call_claude(prompt, api_key, max_tokens=1024):
     import anthropic
     client = anthropic.Anthropic(api_key=api_key)
+    # Thinking is on by default and counts toward max_tokens, so the cap
+    # leaves room for it; the prompts control the blurb's length.
     resp = client.messages.create(
         model=MODEL,
         max_tokens=max_tokens,
+        output_config={"effort": "low"},
         messages=[{"role": "user", "content": prompt}],
     )
-    return resp.content[0].text.strip()
+    # Raise so callers use their fallback instead of publishing a declined
+    # or cut-off blurb.
+    if resp.stop_reason in ("refusal", "max_tokens"):
+        raise RuntimeError(f"no usable blurb (stop_reason={resp.stop_reason})")
+    # A thinking block can come first, so pick the text block by type.
+    return next(b.text for b in resp.content if b.type == "text").strip()
